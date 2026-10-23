@@ -3,7 +3,15 @@
 # all _gwtsub_* are sub-commands by naming convention
 # each has their own _gwt_help[subcommand] entry so gwt help can do its thing
 #
+# can be sourced into an interactive shell (provides the gwt function and
+# completion) or executed directly as a command. When executed, sub-commands
+# that change directory can't affect the caller, so the final directory is
+# printed instead, e.g. cd "$(gwt default)"
+#
 # shellcheck disable=SC2206,SC2207
+
+# ZSH_EVAL_CONTEXT is 'toplevel' only when run as a script, sourcing adds ':file'
+[[ ${ZSH_EVAL_CONTEXT} == toplevel ]] && _gwt_executed=1 || _gwt_executed=0
 
 alias gwt >/dev/null && unalias gwt
 
@@ -216,7 +224,7 @@ _gwt_commit_type=(${_gwt_commit[@]%% *})
 
 _gwt_jira_description2branch_directory() { # cc_type jira description...
     # returns something suitable for a branch and directory
-    shopt -s extglob
+    setopt local_options ksh_glob # for the +(...) patterns below
     local cc_type="$1"
     shift
     local jira="$1"
@@ -664,8 +672,17 @@ gwt() {
     return $?
 }
 
+# executed as a command, run it and report where we ended up
+if (( _gwt_executed )); then
+    _gwt_start_dir=${PWD}
+    gwt "$@"
+    _gwt_rc=$?
+    [[ ${PWD} != "${_gwt_start_dir}" ]] && print -r -- "${PWD}"
+    exit ${_gwt_rc}
+fi
+
 # completion...
-compdef _gwt_comp gwt
+(( ${+functions[compdef]} )) && compdef _gwt_comp gwt
 _gwt_comp() {
     local line state subcmd
 
