@@ -1,0 +1,167 @@
+# Directory history for Zsh (including the version shipped with macOS).
+# Source this file from .zshrc, after any plugins that define cd.
+#
+#   cd -l       List recent directories (0 is the current directory).
+#   cd -3       Go to directory 3 in that list.
+#   cd -        Go to the previous directory.
+#   cd -text    Go to the most recent directory containing literal text.
+#   cd +usncu   Expand /u*/s*/n*/c*/u*/ and choose a directory.
+#   cd ++ab     Expand ./a*/b*/ and choose a directory.
+#   cd file     Go to the directory containing a file.
+#
+# Set CDHISTFILE before sourcing to persist history, e.g. ~/.cdhistory.
+# ~/.cdpreload may contain one path per line; ~/ and $HOME/ are supported.
+# History keeps the current directory plus up to 200 previous directories.
+
+typeset -gaU CDHIST
+
+_cdload() {
+    emulate -L zsh
+    local file=${1:-${CDHISTFILE:-}} dir
+    local -a entries
+    [[ -n $file && -r $file ]] || return 0
+
+    while IFS= read -r dir || [[ -n $dir ]]; do
+        case $dir in
+            '~/'*) dir=$HOME/${dir#\~/} ;;
+            '$HOME/'*) dir=$HOME/${dir#\$HOME/} ;;
+        esac
+        [[ -n $dir ]] && entries+=("$dir")
+    done < "$file"
+    CDHIST=("${entries[@]}" "${CDHIST[@]}")
+}
+
+_cdins() {
+    emulate -L zsh
+    # The unique array keeps the first occurrence, moving PWD to the front.
+    CDHIST=("$PWD" "${CDHIST[@]}")
+    CDHIST=("${CDHIST[@]:0:201}")
+}
+
+_cdhistory_chpwd() {
+    emulate -L zsh
+    _cdload
+    _cdins
+    if [[ -n ${CDHISTFILE:-} ]]; then
+        print -rl -- "${CDHIST[@]}" >| "$CDHISTFILE"
+    fi
+    # A history write failure must not stop other chpwd hooks.
+    return 0
+}
+
+_cdto() {
+    setopt localoptions noksharrays noshwordsplit
+    if (( $# == 1 )) && [[ -f $1 ]]; then
+        builtin cd -- "${1:h}"
+    else
+        builtin cd "$@"
+    fi
+}
+
+_cdh() {
+    # Keep the caller's cd options (AUTO_PUSHD, CHASE_LINKS, etc.).
+    setopt localoptions noksharrays noshwordsplit
+    local dir needle pattern letters letter answer
+    local -a matches
+    local -i i
+
+    _cdload
+    _cdins
+
+    # Preserve native cd options, --, and Zsh's two-argument substitution.
+    if (( $# != 1 )); then
+        _cdto "$@"
+        return $?
+    fi
+
+    case $1 in
+        -l)
+            for (( i = ${#CDHIST}; i >= 1; i-- )); do
+                printf '%3d %s\n' $(( i - 1 )) "${CDHIST[i]}"
+            done
+            ;;
+        -)
+            if (( ${#CDHIST} > 1 )); then
+                print -r -- "${CDHIST[2]}"
+                _cdto "${CDHIST[2]}"
+            else
+                _cdto -
+            fi
+            ;;
+        -<->)
+            (( i = 10#${1#-} + 1 ))
+            if (( i < 1 || i > ${#CDHIST} )); then
+                print -u2 -r -- "cd: history index out of range: ${1#-}"
+                return 1
+            fi
+            print -r -- "${CDHIST[i]}"
+            _cdto "${CDHIST[i]}"
+            ;;
+        -L|-P|-q|-s|--)
+            _cdto "$@"
+            ;;
+        -*)
+            needle=${1#-}
+            for dir in "${CDHIST[@]}"; do
+                if [[ $dir == *"$needle"* ]]; then
+                    _cdto "$dir"
+                    return $?
+                fi
+            done
+            print -u2 -r -- "cd: no directory in history contains: $needle"
+            return 1
+            ;;
+        +*)
+            letters=${1#+}
+            pattern=/
+            if [[ $letters == +* ]]; then
+                letters=${letters#+}
+                pattern=./
+            fi
+            if [[ -z $letters ]]; then
+                print -u2 -r -- 'cd: an abbreviated path needs at least one letter'
+                return 1
+            fi
+            for letter in ${(s::)letters}; do
+                pattern+="${(b)letter}*/"
+            done
+            matches=( ${~pattern}(N/) )
+            if (( ${#matches} == 1 )); then
+                _cdto "${matches[1]}"
+            elif (( ${#matches} == 0 )); then
+                print -u2 -r -- "cd: no directory matches: $1"
+                return 1
+            else
+                for dir in "${matches[@]}"; do
+                    read -r "answer?$dir? [y/N] " || return 1
+                    if [[ $answer == [yY]* ]]; then
+                        _cdto "$dir"
+                        return $?
+                    fi
+                done
+                return 1
+            fi
+            ;;
+        *)
+            _cdto "$@"
+            ;;
+    esac
+}
+
+# A function preserves normal cd completion and also works in plugin functions
+# that were defined before this file was sourced.
+unalias cd 2>/dev/null || true
+function cd {
+    _cdh "$@"
+}
+
+autoload -Uz add-zsh-hook
+add-zsh-hook chpwd _cdhistory_chpwd
+
+# Re-sourcing keeps the session's history; add-zsh-hook avoids duplicate hooks.
+() {
+    emulate -L zsh
+    (( ${#CDHIST} )) || _cdload "$HOME/.cdpreload"
+    _cdload
+    _cdins
+}

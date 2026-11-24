@@ -189,6 +189,8 @@ alias diff='diff -u'
 alias wdid='cd ~/wdid; claude --dangerously-skip-permissions /daily-summary'
 
 # functions
+export CDHISTFILE=${CDHISTFILE-$HOME/.cdhistory}
+source ~/.zsh/cd
 source ~/.zsh/gwt
 
 [[ -z $GHOSTTY_SHELL_FEATURES ]] && \
