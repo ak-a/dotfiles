@@ -400,7 +400,71 @@ _gwt_comp_help() {
 # no-arg subcommands
 _gwt_comp_default() { : ; }
 _gwt_comp_refresh() { : ; }
-_gwt_comp_clone() { : ; }
+
+_gwt_comp_clone() {
+    _arguments '1:repository URL:_gwt_comp_clone_url'
+}
+
+_gwt_comp_clone_url() {
+    setopt local_options extended_glob
+    local host owner
+    local -a hosts owners repositories expl suffix
+
+    # Complete a partially typed scheme, or insert HTTPS when it was omitted.
+    if ! compset -P 'https://'; then
+        if [[ ${PREFIX} == (h|ht|htt|http|https|https:|https:/) ]]; then
+            compadd -S '' -- https://
+            return
+        fi
+        [[ ${PREFIX} == *://* ]] && return 1
+        IPREFIX="https://${IPREFIX}"
+    fi
+
+    if ! compset -P '(#b)([^/]##)/'; then
+        hosts=("${_gwt_ghes}" github.com)
+        suffix=(-S / -r /)
+        compset -S '/*' && suffix=(-S '')
+        _wanted hosts expl 'GitHub host' compadd "${suffix[@]}" -- "${(@ou)hosts}"
+        return
+    fi
+    host=${match[1]}
+
+    if ! compset -P '(#b)([^/]##)/'; then
+        [[ ${host} == "${_gwt_ghes}" ]] && owners+=("${_gwt_default_org}")
+        if (( ${+commands[gh]} )); then
+            owners+=("${(@f)$(gh api --hostname "${host}" --cache 15m user --jq .login 2>/dev/null)}")
+            owners+=("${(@f)$(gh api --hostname "${host}" --cache 15m --paginate \
+                'user/orgs?per_page=100' --jq '.[].login' 2>/dev/null)}")
+        fi
+        owners=("${(@ou)owners:#}")
+        suffix=(-S / -r /)
+        compset -S '/*' && suffix=(-S '')
+        _wanted owners expl 'organisation or user' compadd "${suffix[@]}" -- "${owners[@]}"
+        return
+    fi
+    owner=${match[1]}
+
+    (( ${+commands[gh]} )) || return 1
+    # repositoryOwner supports organisations and users, including private repos.
+    repositories=("${(@f)$(gh api --hostname "${host}" --cache 15m --paginate graphql \
+        -f owner="${owner}" -f query='
+            query($owner: String!, $endCursor: String) {
+                repositoryOwner(login: $owner) {
+                    repositories(first: 100, after: $endCursor) {
+                        nodes { name }
+                        pageInfo { hasNextPage endCursor }
+                    }
+                }
+            }' --jq '.data.repositoryOwner.repositories.nodes[].name' 2>/dev/null)}")
+    repositories=("${(@ou)repositories:#}")
+    if [[ ${PREFIX} == *.git ]]; then
+        PREFIX=${PREFIX%.git}
+        ISUFFIX=".git${ISUFFIX}"
+    else
+        compset -S '.git'
+    fi
+    _wanted repositories expl 'repository' compadd -- "${repositories[@]}"
+}
 
 # shellcheck disable=SC2154
 _gwt_help[fremove]='removes a worktree with force'
