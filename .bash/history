@@ -16,7 +16,9 @@ shopt -s histverify
 
 # see help history for these settings, or man bash
 export HISTCONTROL=ignoredups:ignorespace:erasedups
-HISTFILE=$HISTDIR/${HOSTNAME:-$(hostname -s)}.$(tty | cut -d/ -f4).$$
+_histtty=$(tty 2>/dev/null); [[ ${_histtty} == /dev/* ]] || _histtty=notty
+HISTFILE=$HISTDIR/${HOSTNAME:-$(hostname -s)}.$(cut -d/ -f4- <<<"${_histtty}" | tr / -).$$
+unset _histtty
 HISTFILESIZE=${HISTMAXSIZE}        # keep a 10m of merged history
 HISTSIZE=${HISTMAXSIZE}            # keep all the history whilst we merge things
 HISTTIMEFORMAT="[%Y-%m-%dT%H:%M:%S] "
@@ -102,7 +104,7 @@ get_lock_on_file() {
 history_merge_at_shell_exit() {
     history_merge
     # keep a backup
-    mv $HISTFILE $HISTARCHIVE    # keep history file just in case
+    mv "$HISTFILE" "$HISTARCHIVE"    # keep history file just in case
 }
 
 history_merge() {
@@ -126,8 +128,8 @@ history_merge() {
 
     # now archive old merge and keep a few around
     logrotate --log $HISTARCHIVE/logrotate.log --state $HISTARCHIVE/logrotate.state $HISTARCHIVE/logrotate.conf --force
-    mv $HISTFILEMERGE $HISTARCHIVE/merged
-    mv $lockfile $HISTFILEMERGE     # now put merged history in place for next shell
+    mv "$HISTFILEMERGE" "$HISTARCHIVE/merged"
+    mv "$lockfile" "$HISTFILEMERGE"     # now put merged history in place for next shell
     #wc -l $HISTFILEMERGE
     
     # put our shell settings back
